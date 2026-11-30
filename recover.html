@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>找回我的测评答卷 · 元一</title>
+    <script defer src="./questions.js?v=20261112-3"></script>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #faf5f7; color: #382b35; font-family: system-ui, sans-serif; line-height: 1.8; }
+      main { width: min(100% - 48px, 440px); margin: 12vh auto 48px; }
+      h1 { font-size: 26px; line-height: 1.4; font-weight: 600; }
+      p { color: #685a64; }
+      button, a { font: inherit; }
+      button { width: 100%; min-height: 52px; padding: 12px 20px; border: 0; border-radius: 6px; background: #74455f; color: white; cursor: pointer; }
+      button:disabled { opacity: .6; cursor: default; }
+      a { color: #74455f; text-underline-offset: 4px; }
+      #details { font-size: 14px; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">找回我的测评答卷</h1>
+      <p id="status" role="status">正在检查这个浏览器里保存的答卷……</p>
+      <p id="details" hidden>确认后，本次每题答案、课程意向、补充信息和微信号将发送给元一，并保存在元一的飞书答卷表中。原来的答卷会保留，补传成功后自动返回你的简报。</p>
+      <button id="submit" type="button" hidden>确认补交我的答卷</button>
+      <p><a href="./?v=20261112-2">返回原测评</a></p>
+      <noscript><p>请在浏览器中启用 JavaScript 后再试。</p></noscript>
+    </main>
+    <script>
+      window.addEventListener("DOMContentLoaded", () => {
+        "use strict";
+        const config = window.assessmentConfig;
+        const status = document.getElementById("status");
+        const button = document.getElementById("submit");
+        const details = document.getElementById("details");
+        if (!config?.questions?.length) {
+          status.textContent = "题目信息暂未加载成功，请刷新后再试。";
+          return;
+        }
+        const storageKey = `assessment:${config.id}`;
+        const receiptKey = `assessment-recovery:${config.id}`;
+        let snapshot;
+        function readAnswer() {
+          const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+          if (!saved || saved.view !== "result" || !saved.answers || !saved.supplement) return null;
+          const answers = {};
+          const supplement = {};
+          for (const question of config.questions) {
+            const value = saved.answers[question.id];
+            if (!question.options.some((option) => option.id === value)) return null;
+            answers[question.id] = value;
+          }
+          for (const field of config.supplements) {
+            const value = saved.supplement[field.id];
+            if (field.type === "multiple") {
+              if (!Array.isArray(value) || (field.required && !value.length)
+                || new Set(value).size !== value.length
+                || value.some((id) => !field.options.some((option) => option.id === id))) return null;
+              supplement[field.id] = [...value].sort();
+            } else {
+              if (value !== undefined && typeof value !== "string") return null;
+              const text = (value || "").trim();
+              if ((field.required && !text) || text.length > 3000) return null;
+              supplement[field.id] = text;
+            }
+          }
+          return { version: config.id, answers, supplement };
+        }
+        try {
+          snapshot = readAnswer();
+        } catch {
+          status.textContent = "这个浏览器暂时无法读取已保存的答卷。请使用当时做题的同一台设备、同一个浏览器打开，并允许浏览器保存网站数据。";
+          return;
+        }
+        if (!snapshot) {
+          status.textContent = "没有找到完整的历史答卷。请用当时做题的同一台设备、同一个浏览器打开；微信内做题的，请在原来的微信窗口中打开。若记录已清除，就无法从这里恢复。";
+          return;
+        }
+        status.textContent = `已找到一份完整答卷，包含 ${config.questions.length} 道题的答案和你填写的调研信息，无需重新做题。`;
+        details.hidden = false;
+        button.hidden = false;
+        button.addEventListener("click", () => {
+          try {
+            const current = readAnswer();
+            const fingerprint = JSON.stringify(snapshot);
+            if (!current || JSON.stringify(current) !== fingerprint) {
+              status.textContent = "答卷内容刚刚有变化，请刷新后重新确认。";
+              return;
+            }
+            let receipt;
+            try { receipt = JSON.parse(localStorage.getItem(receiptKey) || "null"); } catch {}
+            if (!receipt || receipt.fingerprint !== fingerprint
+              || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(receipt.id)
+              || !Number.isSafeInteger(receipt.submittedAt)) {
+              receipt = { id: crypto.randomUUID(), submittedAt: Date.now(), fingerprint };
+              localStorage.setItem(receiptKey, JSON.stringify(receipt));
+            }
+            const payload = {
+              ...snapshot, submissionId: receipt.id, submittedAt: receipt.submittedAt
+            };
+            const returnUrl = new URL("./?v=20261112-2", location.href).href;
+            const destination = new URL("https://iwvjd906bi.feishuapp.com/app/app_17k1pcx907b/submit");
+            // Fragments keep answers out of URL request paths and referrer headers.
+            destination.hash = encodeURIComponent(JSON.stringify({ payload, returnUrl }));
+            button.disabled = true;
+            status.textContent = "正在前往答卷接收页，请等待保存完成。";
+            location.assign(destination.href);
+          } catch {
+            button.disabled = false;
+            status.textContent = "暂时无法补交，原答卷仍保留在此浏览器。请稍后再试。";
+          }
+        });
+      });
+    </script>
+  </body>
+</html>
